@@ -1,0 +1,68 @@
+# Rebuilds the FPL data snapshot and publishes the site to Cloudflare Pages.
+# Runs on every push to main, every 3 hours, and on demand (Actions tab > "Refresh data and deploy" > Run workflow).
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN   an API token with the "Cloudflare Pages: Edit" permission
+#   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account ID
+# Optional repository variable PAGES_PROJECT (default "fpl-predictor"): the Pages project name, which sets the URL.
+
+name: Refresh data and deploy
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROJECT: ${{ vars.PAGES_PROJECT || 'fpl-predictor' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Downloads from earlier runs: finished gameweeks never change and player histories are reused for 20 hours,
+      # so most runs only fetch a few files from FPL.
+      - name: Restore download cache
+        uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: fpl-cache-${{ github.run_id }}
+          restore-keys: fpl-cache-
+
+      - name: Build data snapshot
+        shell: pwsh
+        run: ./build-data.ps1
+
+      - name: Save download cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: cache
+          key: fpl-cache-${{ github.run_id }}
+
+      # Creates the Pages project the first time; harmless afterwards.
+      - name: Create Pages project (first run only)
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create ${{ env.PROJECT }} --production-branch=main
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy web --project-name=${{ env.PROJECT }} --branch=main --commit-dirty=true
