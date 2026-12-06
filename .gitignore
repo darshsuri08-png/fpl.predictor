@@ -1,0 +1,12 @@
+# Downloads (local server and build-data.ps1)
+cache/
+
+# Built by build-data.ps1 on every deploy; not committed
+web/data/fpl/
+web/odds/
+
+# Cloudflare / editor files
+.wrangler/
+node_modules/
+.DS_Store
+Thumbs.db
